@@ -1,0 +1,155 @@
+<!DOCTYPE html>
+<html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Map</title>
+<style>
+body{margin:0;padding:18px;background:#e6e6e6;color:#111;font:16px/1.45 "Segoe UI",system-ui,sans-serif}
+h1{font-size:22px;margin:0 0 10px}h2{font-size:16px;margin:0 0 6px}
+button,select{font:inherit;padding:5px 12px;margin:0 4px 8px 0}
+main{display:flex;flex-wrap:wrap;gap:28px;margin-top:6px}main>div{flex:1 1 320px;max-width:600px}
+canvas{display:block;width:100%;touch-action:none}p{margin:8px 0}#msg{font-weight:600;min-height:24px}
+</style>
+<h1>Map</h1>
+<div>
+<select id="size" aria-label="Regions"><option value="8">8 regions</option><option value="12" selected>12 regions</option><option value="20">20 regions</option><option value="30">30 regions</option></select>
+<button id="new">New game</button><button id="restart">Restart</button><button id="undo">Undo</button>
+<button id="solve">Solve</button><button id="step">Step</button>
+<label>Speed <input id="speed" type="range" min="0" max="8" value="1"></label>
+</div>
+<main>
+<div><h2>Map</h2><canvas id="map"></canvas><p id="msg" role="status"></p>
+<p>Drag a colour from one region to another. Drag from a blank region to erase. Right-drag adds a pencil dot.</p></div>
+<div><h2>Graph</h2><canvas id="graph"></canvas>
+<p>Dot = region. Line = shared border. A thick ring marks a clue.</p></div>
+</main>
+<script>
+const COLOURS=[0,1,2,3],SIZES={8:[10,8],12:[12,9],20:[15,11],30:[20,15]};   // regions: [width, height]
+const beside=(x,y,W,H)=>[[x+1,y],[x-1,y],[x,y+1],[x,y-1]].filter(([a,b])=>a>=0&&a<W&&b>=0&&b<H);
+const any=list=>list[Math.floor(Math.random()*list.length)];
+function shuffle(list){const a=[...list];for(let i=a.length-1;i>0;i--){const j=Math.floor(Math.random()*(i+1));[a[i],a[j]]=[a[j],a[i]]}return a}
+
+// ---------- 1. GRAPH: vertex = region, edge = shared border ----------
+function buildGraph(grid,W,H,n){
+  const graph=Array.from({length:n},()=>new Set());
+  for(let y=0;y<H;y++)for(let x=0;x<W;x++)for(const [a,b] of beside(x,y,W,H))
+    if(grid[y][x]!==grid[b][a])graph[grid[y][x]].add(grid[b][a]);
+  return graph.map(s=>[...s].sort((a,b)=>a-b));
+}
+
+// ---------- 2. BACKTRACKING ----------
+// 3. COMPLEXITY: time O(3^u * n), space O(n).  n = regions, u = blank regions
+function solve(graph,clues,limit=1,order=list=>list){
+  const colour=[...clues],solutions=[],steps=[];
+  const options=v=>COLOURS.filter(c=>graph[v].every(u=>colour[u]!==c));   // colours no neighbour uses
+  function backtrack(){
+    let v=-1,fewest=9;                                  // blank region with fewest options
+    graph.forEach((_,k)=>{if(colour[k]===null){const o=options(k).length;if(o<fewest){fewest=o;v=k}}});
+    if(v<0){solutions.push([...colour]);return solutions.length===limit}    // no blanks: solved
+    for(const c of order(options(v))){
+      colour[v]=c;steps.push([v,c]);                    // choose
+      if(backtrack())return true;                       // explore
+      colour[v]=null;steps.push([v,null]);              // undo
+    }
+    return false;                                       // no colour works: go back
+  }
+  backtrack();
+  return {solutions,steps};
+}
+
+// ---------- PUZZLE GENERATOR: exactly one solution, few clues ----------
+function makeMap(W,H,n){
+  const grid=Array.from({length:H},()=>Array(W).fill(null)),squares=[];
+  for(let y=0;y<H;y++)for(let x=0;x<W;x++)squares.push([x,y]);
+  const mixed=shuffle(squares),blank=mixed.slice(n);
+  mixed.slice(0,n).forEach(([x,y],v)=>grid[y][x]=v);
+  while(blank.length){
+    const i=Math.floor(Math.random()*blank.length),[x,y]=blank[i],[a,b]=any(beside(x,y,W,H));
+    if(grid[b][a]!==null){grid[y][x]=grid[b][a];blank.splice(i,1)}
+  }
+  return grid;
+}
+function makePuzzle(n){
+  const [W,H]=SIZES[n];let best=null;
+  for(let made=0;made<20;){
+    const grid=makeMap(W,H,n),graph=buildGraph(grid,W,H,n);
+    const full=solve(graph,Array(n).fill(null),1,shuffle).solutions[0];
+    if(!full||new Set(full).size<4)continue;
+    const clues=[...full];
+    for(const v of shuffle(clues.keys())){
+      clues[v]=null;
+      if(!clues.includes(full[v])||solve(graph,clues,2).solutions.length!==1)clues[v]=full[v];
+    }
+    made++;const given=clues.filter(c=>c!==null).length;
+    if(!best||given<best.given)best={given,grid,graph,clues};
+  }
+  best.steps=solve(best.graph,best.clues).steps;
+  return best;
+}
+// The first puzzle is fixed, so it always matches the report.
+const FIRST={"grid":[[6,6,6,6,6,7,7,8,8,4,4,4],[6,6,6,6,7,7,7,8,8,8,4,4],[6,6,6,6,10,7,7,7,7,7,4,4],[1,1,9,9,10,5,0,7,7,4,4,4],[1,1,1,9,5,5,0,0,0,0,4,4],[1,1,5,5,5,5,5,0,0,0,2,2],[1,1,1,3,3,3,3,3,2,2,2,2],[1,1,1,3,3,3,3,2,2,2,11,11],[1,1,1,3,3,3,3,3,2,11,11,11]],"graph":[[2,3,4,5,7],[3,5,6,9],[0,3,4,11],[0,1,2,5],[0,2,7,8],[0,1,3,7,9,10],[1,7,9,10],[0,4,5,6,8,10],[4,7],[1,5,6,10],[5,6,7,9],[2]],"clues":[null,0,null,3,null,null,3,null,2,null,null,1],"steps":[[2,0],[0,1],[4,3],[5,2],[7,0],[9,1],[9,null],[7,null],[5,null],[4,null],[0,null],[0,2],[5,1],[7,0],[9,2],[9,null],[7,null],[5,null],[0,null],[2,null],[2,2],[0,0],[7,1],[4,3],[5,2],[9,1],[10,0]]};
+
+// ---------- 4. DEMO ----------
+const NAMES=['yellow','green','red','blue'],$=id=>document.getElementById(id),PAINT=['#d9a441','#6fae8d','#c9705a','#7f97cc'],S=40;
+let P,W,H,colour,dots,spot,past=[],steps=null,at=0,undos=0,timer=0,active=-1,drag=null;
+const region=(x,y)=>P.grid[y]?.[x]??-1,clash=(u,v)=>colour[u]!==null&&colour[u]===colour[v];
+
+function setup(id){const c=$(id),d=devicePixelRatio||1;c.width=W*S*d;c.height=H*S*d;const g=c.getContext('2d');g.scale(d,d);return g}
+function line(g,x1,y1,x2,y2,style,w){g.strokeStyle=style;g.lineWidth=w;g.beginPath();g.moveTo(x1,y1);g.lineTo(x2,y2);g.stroke()}
+function disc(g,x,y,r,fill,edge,w){g.beginPath();g.arc(x,y,r,0,7);g.fillStyle=fill;g.fill();if(w){g.strokeStyle=edge;g.lineWidth=w;g.stroke()}}
+function draw(){
+  let g=setup('map');g.lineCap='square';
+  const fill=v=>colour[v]===null?'#fff':PAINT[colour[v]];
+  for(let y=0;y<H;y++)for(let x=0;x<W;x++){g.fillStyle=fill(region(x,y));g.fillRect(x*S,y*S,S+1,S+1)}
+  for(const bad of [false,true])for(let y=0;y<H;y++)for(let x=0;x<W;x++){const v=region(x,y);
+    for(const [a,b,...l] of [[x+1,y,x+1,y,x+1,y+1],[x,y+1,x,y+1,x+1,y+1]]){const u=region(a,b);
+      if(u>=0&&u!==v&&clash(u,v)===bad)line(g,...l.map(k=>k*S),bad?'#d00000':'#111',bad?6:2.5)}}
+  g.strokeStyle='#111';g.lineWidth=5;g.strokeRect(0,0,W*S,H*S);
+  spot.forEach(([x,y],v)=>{
+    if(v===active)disc(g,x,y,12,fill(v),'#d00000',5);
+    if(colour[v]===null)[...dots[v]].forEach((c,i)=>disc(g,x-12+i*8,y,3.5,PAINT[c],'#111',1))});
+  if(drag?.to)disc(g,...drag.to,drag.right?7:13,colour[drag.from]==null?'#fff':PAINT[colour[drag.from]],'#111',2);
+  g=setup('graph');
+  P.graph.forEach((ns,v)=>ns.forEach(u=>{if(u>v)line(g,...spot[v],...spot[u],clash(u,v)?'#d00000':'#555',clash(u,v)?5:1.8)}));
+  spot.forEach(([x,y],v)=>{disc(g,x,y,16,fill(v),v===active?'#d00000':'#111',v===active?5:P.clues[v]!==null?4:1.5)});
+}
+const say=s=>$('msg').textContent=s;
+function restart(){pause();steps=drag=null;at=undos=0;active=-1;past=[];colour=[...P.clues];dots=colour.map(()=>new Set());say('');draw()}
+function newGame(first){pause();P=first||makePuzzle(+$('size').value);
+  H=P.grid.length;W=P.grid[0].length;
+  spot=P.graph.map((_,v)=>{const q=[];P.grid.forEach((r,y)=>r.forEach((k,x)=>k===v&&q.push([x,y])));   // square nearest the middle
+    const m=i=>q.reduce((s,p)=>s+p[i],0)/q.length,mx=m(0),my=m(1),d=p=>Math.hypot(p[0]-mx,p[1]-my);
+    return q.sort((a,b)=>d(a)-d(b))[0].map(k=>(k+.5)*S)});
+  restart()}
+
+// replay the steps that backtracking took
+function advance(){
+  if(!steps){restart();steps=P.steps}
+  if(at>=steps.length)return;
+  const [v,c]=steps[at++];colour[v]=c;active=v;if(c===null)undos++;
+  say(c===null?'No colour works next: backtrack':`Try ${NAMES[c]}`);
+  if(at===steps.length){active=-1;say(`Solved: ${at-undos} colours tried, ${undos} backtracks.`)}
+}
+function pause(){clearTimeout(timer);timer=0;$('solve').textContent='Solve'}
+function play(){advance();draw();if(at<steps.length)timer=setTimeout(play,1200/2**$('speed').value);else pause()}
+$('solve').onclick=()=>{if(!P)return;if(timer)return pause();if(steps&&at>=steps.length)restart();$('solve').textContent='Pause';play()};
+$('step').onclick=()=>{if(!P)return;pause();advance();draw()};
+$('restart').onclick=()=>P&&restart();
+$('undo').onclick=()=>{if(steps||!past.length)return;[colour,dots]=past.pop();say('');draw()};
+$('new').onclick=$('size').onchange=()=>newGame();
+
+// drag a colour from region to region, as in the original
+const point=e=>{const b=$('map').getBoundingClientRect();return[(e.clientX-b.left)*W*S/b.width,(e.clientY-b.top)*H*S/b.height]};
+const under=([x,y])=>region(Math.floor(x/S),Math.floor(y/S));
+$('map').onpointerdown=e=>{if(!P)return;if(steps)return say('Press Restart to play yourself.');
+  e.preventDefault();$('map').setPointerCapture(e.pointerId);drag={from:under(point(e)),right:e.button===2,to:point(e)};draw()};
+$('map').onpointermove=e=>{if(drag){drag.to=point(e);draw()}};
+$('map').onpointercancel=()=>{drag=null;draw()};
+$('map').onpointerup=e=>{if(!drag)return;const {from,right}=drag,to=under(point(e)),c=colour[from]??null;drag=null;
+  if(to>=0&&to!==from){
+    if(P.clues[to]!==null)say('That region is a clue and cannot change.');
+    else{past.push([[...colour],dots.map(d=>new Set(d))]);
+      if(!right)colour[to]=c;else if(c!==null&&!dots[to].delete(c))dots[to].add(c);
+      say(colour.every(k=>k!==null)&&!P.graph.some((ns,v)=>ns.some(u=>clash(u,v)))?'Solved!':'')}}
+  draw()};
+$('map').oncontextmenu=e=>e.preventDefault();
+newGame(FIRST);
+</script></html>
